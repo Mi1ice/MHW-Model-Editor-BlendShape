@@ -2,6 +2,7 @@
 import addon_utils
 import bmesh
 import bpy
+import errno
 from hashlib import sha256
 from mathutils import Matrix
 import importlib
@@ -185,6 +186,22 @@ def main(root):
             raise AssertionError("failed publish was accepted")
     assert previous == file_hashes(shapes)
     assert unrelated.read_text() == 'keep'
+
+    # Once the volume is full even restoring the old MOD3 by copying can fail.
+    # Renaming its existing backup must suffice.
+    copy_file = shutil.copy2
+    def full_after_model(src, dest):
+        if src == trim_shape or dest == path:
+            raise OSError(errno.ENOSPC, "no space for a copy")
+        return copy_file(src, dest)
+    with patch.object(shutil, 'copy2', full_after_model):
+        try:
+            run(path)
+        except RuntimeError as error:
+            assert 'no space for a copy' in str(error), error
+        else:
+            raise AssertionError("failed backup was accepted")
+    assert file_hashes(shapes) == previous
     obj.location.y = 0
 
     # The sharp diagonal by itself splits the two copies of the positive layer.
@@ -305,6 +322,42 @@ def check_deformed_quad(root):
     print('PASS: triangulation, bind pose, Smooth, masked key, arbitrary directory, isolated last-key cleanup')
 
 
+def check_collection_ownership(root):
+    bpy.ops.scene.new(type='EMPTY')
+    scene = bpy.context.scene
+    col = collection('Shared equipment', scene.collection)
+    col['~TYPE'] = 'MHW_MOD3_COLLECTION'
+    scene.mhw_mod3_toolpanel.exportMod3Collection = col
+    mesh = mesh_obj('Group_0_Sub_0__hat', col, [(0,0,0),(1,0,0),(0,1,0)], [(0,1,2)])
+    mesh.shape_key_add(name='Basis')
+    mesh.shape_key_add(name='hat', from_mix=False).data[0].co.x = 1
+    work = root / 'shared workspace'
+    path = work / 'hat.mod3'
+    assert run(path) == {'FINISHED'}
+    original = file_hashes(work)
+
+    bpy.ops.scene.new(type='FULL_COPY')
+    assert bpy.context.scene.mhw_mod3_toolpanel.exportMod3Collection != col
+    assert run(work / 'copy.mod3') == {'FINISHED'}
+    assert len(list(work.glob('*.mhwishape'))) == 2
+    assert all(file_hashes(work)[name] == value for name, value in original.items())
+
+    survivor = bpy.context.scene
+    survivor.collection.children.link(col)
+    survivor.mhw_mod3_toolpanel.exportMod3Collection = col
+    bpy.data.scenes.remove(scene)
+    project = root / 'collection-ownership.blend'
+    bpy.ops.wm.save_as_mainfile(filepath=str(project))
+    bpy.ops.wm.open_mainfile(filepath=str(project))
+    col = bpy.context.scene.mhw_mod3_toolpanel.exportMod3Collection
+    mesh, = col.objects
+    mesh.shape_key_remove(mesh.data.shape_keys.key_blocks['hat'])
+    assert run(path) == {'FINISHED'}
+    own_shape, = [name for name in original if name.endswith('.mhwishape')]
+    assert not (work / own_shape).exists() and len(list(work.glob('*.mhwishape'))) == 1
+    print('PASS: separate files after full scene copy; ownership survives scene deletion and reopening the project')
+
+
 if __name__ == '__main__':
     package = importlib.import_module(checkout.name)
     # The updater normally writes a status file into the checkout on registration.
@@ -316,5 +369,6 @@ if __name__ == '__main__':
             with TemporaryDirectory() as directory:
                 main(Path(directory))
                 check_deformed_quad(Path(directory))
+                check_collection_ownership(Path(directory))
         finally:
             addon_utils.disable(checkout.name, default_set=True)

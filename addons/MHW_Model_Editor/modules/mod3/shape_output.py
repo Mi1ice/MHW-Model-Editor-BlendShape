@@ -66,7 +66,7 @@ def publish(files, obsolete):
     except OSError:
         for dest, backup in reversed(changed):
             if backup:
-                shutil.copy2(backup, dest)
+                backup.replace(dest)
             else:
                 dest.unlink()
         raise
@@ -76,6 +76,7 @@ def write_joint(path, owner, mod3, records, write_mod3):
     path = Path(path)
     directory = path.parent
     prefix = f"mhwi-{owner}-lod0-"
+    directory.mkdir(parents=True, exist_ok=True)
     lock = directory / '.mhwi-joint-export.lock'
     try:
         lock.mkdir()

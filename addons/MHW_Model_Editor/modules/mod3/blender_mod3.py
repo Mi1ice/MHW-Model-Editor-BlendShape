@@ -278,18 +278,19 @@ def importMHWMod3File(filePath, options):
 
 
 def shape_output_owner(collection):
-    # Store references on the scene so renaming a collection keeps its files
-    # and duplicating a collection does not copy ownership of those files.
+    # A project-local Text ID survives scene deletion and is not duplicated by
+    # a full scene copy. Blender maintains its references on collection rename.
     prop = "MHWI_Shape_Output_Owners"
-    for scene in bpy.data.scenes:
-        for owner, source in scene.get(prop, {}).items():
-            if source == collection and len(owner) == 32 and all(c in '0123456789abcdef' for c in owner):
-                return owner
-    scene = bpy.context.scene
-    if prop not in scene:
-        scene[prop] = {}
+    registry = next((t for t in bpy.data.texts if not t.library and prop in t), None)
+    if registry is None:
+        registry = bpy.data.texts.new(".MHWI Shape Output Owners")
+        registry.use_fake_user = True
+        registry[prop] = {}
+    for owner, source in registry[prop].items():
+        if source == collection and len(owner) == 32 and all(c in '0123456789abcdef' for c in owner):
+            return owner
     owner = uuid4().hex
-    scene[prop][owner] = collection
+    registry[prop][owner] = collection
     return owner
 
 
