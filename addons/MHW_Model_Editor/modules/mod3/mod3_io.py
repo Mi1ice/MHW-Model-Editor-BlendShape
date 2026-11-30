@@ -9,6 +9,7 @@ from ...config import __addon_name__, editorVersion
 from ..common.blender_functions import setModDirectoryFromFilePath
 from ..common.message_functions import textColors, raiseWarning
 from .blender_mod3 import importMHWMod3File, exportMHWMod3File
+from .shape_samples import ShapeExportError
 from .....common.types.framework import reg_order
 
 
@@ -390,6 +391,10 @@ class ExportMHWMod3(Operator, ExportHelper):
     filter_glob: StringProperty(default="*.mod3", options={'HIDDEN'})
 
     # mod3导出设置
+    exportShapeKeys: BoolProperty(name="Export Equipment Shape Keys", default=False,
+        description="Also export .mhwishape files for keyed LOD 0 equipment meshes")
+    equipmentPath: StringProperty(name="Equipment Resource Path", default="", options={'SKIP_SAVE'},
+        description="For exports outside the game folder layout, e.g. pl/f_equip/pl014_0000/body/mod/f_body014_0000.mod3")
     selectedOnly: BoolProperty(
         name="Only Selected Meshes",
         description="Only export selected meshes",
@@ -518,6 +523,10 @@ class ExportMHWMod3(Operator, ExportHelper):
         row.scale_y = 1.1
         row.prop(self, "preserveSharpEdges")
 
+        col.prop(self, "exportShapeKeys")
+        if self.exportShapeKeys:
+            col.prop(self, "equipmentPath")
+
         row = col.row(align=True)
         row.scale_y = 1.1
         row.prop(self, "useBlenderMaterialName")
@@ -537,7 +546,8 @@ class ExportMHWMod3(Operator, ExportHelper):
                    "visibleOnly": self.visibleOnly, "exportAllLODs": self.exportAllLODs,
                    "useBlenderMaterialName": self.useBlenderMaterialName, "exportBoundingBoxes": self.exportBoundingBoxes,
                    "autoSolveRepeatedUVs": self.autoSolveRepeatedUVs, "preserveSharpEdges": self.preserveSharpEdges,
-                   "invisibleMantlesModFix": self.invisibleMantlesModFix}
+                   "invisibleMantlesModFix": self.invisibleMantlesModFix,
+                   "exportShapeKeys": self.exportShapeKeys, "equipmentPath": self.equipmentPath}
 
         version = str(editorVersion[0]) + "." + str(editorVersion[1])
         print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
@@ -552,9 +562,16 @@ class ExportMHWMod3(Operator, ExportHelper):
             except:
                 pass
 
-        success = exportMHWMod3File(self.filepath, options)
+        failure = None
+        try:
+            success = exportMHWMod3File(self.filepath, options)
+        except (ShapeExportError, OSError) as error:
+            if not self.exportShapeKeys:
+                raise
+            success = False
+            failure = str(error)
         if success:
-            self.report({"INFO"}, "Successfully exported MHW MOD3 file.")
+            self.report({"INFO"}, options.get("shapeSummary", "Successfully exported MHW MOD3 file."))
             if scene.mhw_mrl3_toolpanel.modDirectory == "":
                 setModDirectoryFromFilePath(self.filepath)
         else:
@@ -566,6 +583,9 @@ class ExportMHWMod3(Operator, ExportHelper):
             except:
                 pass
 
+        if self.exportShapeKeys and not success:
+            self.report({"ERROR"}, failure or "MOD3 joint export failed; check the console for details.")
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 

@@ -1,0 +1,263 @@
+"""Run with blender -b --factory-startup --python-exit-code 1 -P tests/joint_export.py [-- CHECKER.exe]."""
+import addon_utils
+import bmesh
+import bpy
+from mathutils import Matrix
+import importlib
+import numpy as np
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+checkout = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(checkout.parent))
+sys.dont_write_bytecode = True
+checker = Path(sys.argv[sys.argv.index('--') + 1]) if '--' in sys.argv else None
+
+
+def collection(name, parent):
+    col = bpy.data.collections.new(name)
+    parent.children.link(col)
+    return col
+
+
+def mesh_obj(name, col, vertices, faces):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+    uv = mesh.uv_layers.new()
+    for loop in mesh.loops:
+        point = mesh.vertices[loop.vertex_index].co
+        uv.data[loop.index].uv = (point.x + (2 if loop.index in (3, 4, 5) else 0), point.y)
+    obj = bpy.data.objects.new(name, mesh)
+    col.objects.link(obj)
+    return obj
+
+
+def run(path, **options):
+    return bpy.ops.mhw_mod3.export_mhw_mod3(filepath=str(path), exportShapeKeys=True, **options)
+
+
+def verify_pair(model, shape, ordinal):
+    raw = model.read_bytes()
+    rows = shape.read_text(encoding='utf-8').splitlines()
+    h = rows[0].split()
+    assert int(h[4]) == ordinal
+    table, vb, ib = struct.unpack_from('<3Q', raw, 72)
+    at = table + 80 * int(h[5])
+    count, = struct.unpack_from('<H', raw, at + 2)
+    sub, offset, _, first, indices, before = struct.unpack_from('<6I', raw, at + 16)
+    stride = raw[at + 14]
+    pos = np.ndarray((count, 3), '<f4', raw, vb + offset + stride * (before + sub), (stride, 4))
+    triangles = np.frombuffer(raw, '<u2', indices, ib + 2 * first).astype(int).reshape(-1, 3) - sub
+    # Independently classify the coincident cloth layers by their incident faces.
+    # The UV seam splits the positive side, while the negative layer has its own key motion.
+    origins = set(np.flatnonzero((pos == 0).all(axis=1)))
+    assert len(origins) >= 3, (pos, triangles)
+    touched = {}
+    for face in triangles:
+        for i in origins.intersection(face):
+            touched[i] = 25 if pos[face, 0].max() > 0 else -50
+    assert set(touched) == origins and list(touched.values()).count(25) >= 2 and -50 in touched.values()
+    start = rows.index('"袖口" indexed') + 1
+    delta = {int(parts[0]): tuple(map(float, parts[1:])) for parts in
+             (line.split() for line in rows[start:rows.index('end', start)])}
+    assert delta == {i: (v, 0, 0) for i, v in touched.items()}, (delta, touched)
+    assert '"zero" all 0 0 0' in rows
+    if checker:
+        subprocess.run([str(checker), str(model.parents[5]), str(shape)], check=True)
+
+
+def main(root):
+    col = collection("f_body014_0000.mod3", bpy.context.scene.collection)
+    col['~TYPE'] = 'MHW_MOD3_COLLECTION'
+    lod = collection('LOD 0 - body', col)
+    scene = bpy.context.scene
+    scene.mhw_mod3_toolpanel.exportMod3Collection = col
+    obj = mesh_obj("Group_0_Sub_0__cloth", lod,
+                   [(0,0,0), (1,0,0), (1,1,0), (0,1,0), (0,0,0), (-1,0,0), (0,-1,0)],
+                   [(0,1,2), (0,2,3), (4,5,6)])
+    obj.shape_key_add(name='Basis')
+    sleeve = obj.shape_key_add(name='袖口', from_mix=False)
+    sleeve.data[0].co.x += .25
+    sleeve.data[4].co.x -= .5
+    obj.shape_key_add(name='zero', from_mix=False)
+    sleeve.value = .6
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    path = root / 'pl/f_equip/pl014_0000/body/mod/f_body014_0000.mod3'
+    path.parent.mkdir(parents=True)
+    shapes = root / 'plugins/MHWI-BlendShape'
+    assert run(path) == {'FINISHED'}
+    shape, = shapes.glob('*.mhwishape')
+    verify_pair(path, shape, 0)
+    first_bytes = shape.read_bytes()
+    assert abs(sleeve.value - .6) < 1e-6
+
+    # Reorder vertices, edit the mesh, and insert a new record ahead of it.
+    bpy.ops.object.mode_set(mode='EDIT')
+    bm = bmesh.from_edit_mesh(obj.data)
+    edge = next(e for e in bm.edges if all(v.co.x < 0 or v.co.y < 0 for v in e.verts))
+    bmesh.ops.subdivide_edges(bm, edges=[edge], cuts=1)
+    bmesh.update_edit_mesh(obj.data)
+    bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.mesh.sort_elements(type='REVERSE', elements={'VERT'})
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert len(obj.data.shape_keys.reference_key.data) == 8
+    point = next(i for i,v in enumerate(obj.data.shape_keys.reference_key.data) if v.co.x == -1)
+    for key in obj.data.shape_keys.key_blocks:
+        key.data[point].co.x -= .5
+    front = collection("LOD ALL - first", col)
+    mesh_obj("Group_1_Sub_0__trim", front, [(0,0,0),(1,0,0),(0,1,0)], [(0,1,2)])
+    unrelated = shapes / 'author.txt'
+    unrelated.write_text('keep')
+    assert run(path) == {'FINISHED'}
+    assert not shape.exists()
+    shape, = shapes.glob('*.mhwishape')
+    verify_pair(path, shape, 1)
+    if checker:
+        stale = root / 'old.mhwishape'
+        stale.write_bytes(first_bytes)
+        assert subprocess.run([str(checker), str(root), str(stale)]).returncode != 0
+
+    previous = path.read_bytes(), shape.read_bytes()
+    mirror = obj.modifiers.new('mirror-test', 'MIRROR')
+    try:
+        run(path)
+    except RuntimeError as error:
+        assert obj.name in str(error) and 'mirror-test' in str(error), error
+    else:
+        raise AssertionError("unsupported modifier was accepted")
+    obj.modifiers.remove(mirror)
+    assert previous == (path.read_bytes(), shape.read_bytes())
+    assert abs(sleeve.value - .6) < 1e-6 and bpy.context.view_layer.objects.active == obj
+    assert not any(c.name.startswith('MHWI export work') for c in bpy.data.collections)
+
+    # Exercise rollback after the MOD3 replacement has already succeeded.
+    replace = Path.replace
+    obj.location.y = 1
+    def fail_sidecar(src, dest):
+        if dest == shape:
+            assert path.read_bytes() != previous[0]
+            raise PermissionError("locked sidecar")
+        return replace(src, dest)
+    with patch.object(Path, 'replace', fail_sidecar):
+        try:
+            run(path)
+        except RuntimeError as error:
+            assert 'locked sidecar' in str(error), error
+        else:
+            raise AssertionError("failed publish was accepted")
+    assert previous == (path.read_bytes(), shape.read_bytes())
+    assert unrelated.read_text() == 'keep'
+    obj.location.y = 0
+
+    # The sharp diagonal by itself splits the two copies of the positive layer.
+    for edge in obj.data.edges:
+        coords = [obj.data.shape_keys.reference_key.data[i].co for i in edge.vertices]
+        edge.use_edge_sharp = any(v.length == 0 for v in coords) and any(v.x == v.y == 1 for v in coords)
+    for loop in obj.data.loops:
+        v = obj.data.shape_keys.reference_key.data[loop.vertex_index].co
+        obj.data.uv_layers.active.data[loop.index].uv = (v.x, v.y)
+    assert run(path, autoSolveRepeatedUVs=False) == {'FINISHED'}
+    verify_pair(path, shape, 1)
+    obj.hide_viewport = True
+    try:
+        assert run(path, autoSolveRepeatedUVs=False) == {'FINISHED'}
+        verify_pair(path, shape, 1)
+    finally:
+        obj.hide_viewport = False
+
+    # An ordinary model export remains independent of sidecar generation.
+    ordinary = root / 'ordinary.mod3'
+    sidecar_bytes = shape.read_bytes()
+    assert bpy.ops.mhw_mod3.export_mhw_mod3(filepath=str(ordinary)) == {'FINISHED'}
+    assert ordinary.is_file() and shape.read_bytes() == sidecar_bytes
+    print('PASS: UV and sharp splits, coincident layers, reordering, stale pair, rollback, ordinary MOD3')
+
+
+def check_deformed_quad(root):
+    col = collection("quad.mod3", bpy.context.scene.collection)
+    col['~TYPE'] = 'MHW_MOD3_COLLECTION'
+    bpy.context.scene.mhw_mod3_toolpanel.exportMod3Collection = col
+    obj = mesh_obj("Group_0_Sub_0__quad", col,
+                   [(0,0,0), (2,0,0), (2,1,0), (0,1,0)], [(0,1,2,3)])
+    obj.shape_key_add(name='Basis')
+    key = obj.shape_key_add(name='lift', from_mix=False)
+    key.data[1].co.z = 2
+    group = obj.vertex_groups.new(name='mask')
+    group.add([1], .5, 'REPLACE')
+    key.vertex_group = group.name
+    obj.modifiers.new("Smooth example", 'SMOOTH').factor = .25
+    obj.scale = (2, 1, 3)
+    obj.rotation_euler.z = .3
+    obj.location = (3, 2, -1)
+    def reference(weight):
+        key.value = weight
+        bpy.context.view_layer.update()
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        matrix = Matrix.Scale(100, 4) @ Matrix.Rotation(-np.pi/2, 4, 'X') @ obj.matrix_world
+        return np.array([tuple(matrix @ v.co) for v in evaluated.data.vertices])
+    base = reference(0)
+    expected = reference(1) - base
+    # Pose the skin after taking the independent bind-space reference.
+    bones = bpy.data.armatures.new('test-rig')
+    rig = bpy.data.objects.new('test-rig', bones)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bone = bones.edit_bones.new('MhBone_000')
+    bone.head, bone.tail = (0,0,0), (0,1,0)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    rig.pose.bones['MhBone_000'].location.x = 4
+    weights = obj.vertex_groups.new(name='MhBone_000')
+    weights.add(list(range(4)), 1, 'REPLACE')
+    skin = obj.modifiers.new('skin', 'ARMATURE')
+    skin.object = rig
+    assert np.max(np.abs(reference(0) - base)) > 100
+    key.value = .6
+    # First use outside a game directory supplies the resource path once.
+    path = root / 'my-quad.mod3'
+    resource = 'pl/f_equip/pl001_0000/helm/mod/f_helm001_0000.mod3'
+    assert run(path, equipmentPath=resource) == {'FINISHED'}
+    assert run(path) == {'FINISHED'}
+    shape, = (root / 'MHWI-BlendShape').glob('*.mhwishape')
+    lines = shape.read_text(encoding='utf-8').splitlines()
+    h = lines[0].split()
+    assert h[2] == resource and int(h[11]) == 6
+    raw = path.read_bytes()
+    vb, = struct.unpack_from('<Q', raw, 80)
+    pos = np.ndarray((4,3), '<f4', raw, vb, (int(h[14]),4))
+    got = np.zeros((4,3))
+    for row in lines[2:-1]:
+        i, *xyz = row.split()
+        got[int(i)] = list(map(float, xyz))
+    for i, point in enumerate(pos):
+        matches = np.flatnonzero(np.all(np.isclose(base, point, rtol=0, atol=.0001), axis=1))
+        assert len(matches) == 1
+        np.testing.assert_allclose(got[i], expected[matches[0]], rtol=0, atol=.0001)
+    assert abs(key.value - .6) < 1e-6
+    obj.shape_key_remove(key)
+    assert run(path) == {'FINISHED'} and not shape.exists()
+    assert rig.pose.bones['MhBone_000'].location.x == 4
+    print('PASS: triangulation, bind pose, Smooth, masked key, object transform, remembered path, last key removed')
+
+
+if __name__ == '__main__':
+    package = importlib.import_module(checkout.name)
+    # The updater normally writes a status file into the checkout on registration.
+    with patch.object(package.addon_updater_ops, 'register'), patch.object(package.addon_updater_ops, 'unregister'):
+        addon = addon_utils.enable(checkout.name, default_set=True)
+        assert addon and Path(addon.__file__).resolve().parent == checkout
+        bpy.context.preferences.addons[checkout.name].preferences.showConsole = False
+        try:
+            with TemporaryDirectory() as directory:
+                main(Path(directory))
+                check_deformed_quad(Path(directory))
+        finally:
+            addon_utils.disable(checkout.name, default_set=True)

@@ -370,7 +370,7 @@ def deleteClone(clone):
     objs = bpy.data.objects
     objs.remove(objs[clone.name], do_unlink=True)
 
-def solveRepeatedUVs(obj):
+def solveRepeatedUVs(obj, copy_for_normals=cloneMesh):
     """处理重叠UV"""
     lang = bpy.context.preferences.view.language
     context = bpy.context
@@ -380,7 +380,7 @@ def solveRepeatedUVs(obj):
             obj.data.use_auto_smooth = True
             obj.data.auto_smooth_angle = .785  # 45 degrees, try to preserve normals if auto smooth was disabled
     obj.data.polygons.foreach_set("use_smooth", [True] * len(obj.data.polygons))
-    clone = cloneMesh(obj)
+    clone = copy_for_normals(obj)
     bpy.ops.object.mode_set(mode='EDIT')
     obj = context.edit_object
     me = obj.data

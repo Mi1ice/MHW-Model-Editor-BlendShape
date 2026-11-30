@@ -5,6 +5,7 @@ import os
 import glob
 import time
 import datetime
+from pathlib import Path
 import numpy as np
 from math import floor
 from .....common.i18n.i18n import i18n
@@ -20,6 +21,8 @@ from .mod3_functions import importSkeleton, createMaterialDict, importLODGroup, 
     parseArmatureData, createCloneMesh, parseMeshGroupID, getUsedVertexGroup, parseMaterialName, initUVColorDict, \
     parseVertexDict, calulateBoundingBoxes, transVertexToBoneLocal, hideLODCollections
 from .mod3_export_errors import printMod3ErrorDict, showMHWMod3ErrorWindow
+from .shape_samples import ExportScene, ShapeExportError
+from .shape_output import equipment_target, write_joint
 from ..ctc.blender_ctc import importMHWCTCFile
 
 from ..mrl3.file_mrl3 import readMrl3File
@@ -274,6 +277,20 @@ def importMHWMod3File(filePath, options):
 
 
 def exportMHWMod3File(filePath, options):
+    if options.get("exportShapeKeys"):
+        path = Path(bpy.path.abspath(filePath)).resolve()
+        col = options["targetCollection"]
+        fallback = options.get("equipmentPath") or (col.get("MHWI_Equipment_Path", "") if col else "")
+        model, directory = equipment_target(path, fallback)
+        with ExportScene() as scene:
+            success = _export_mod3(str(path), options, scene, (model, directory))
+        if success and (not col.library or col.override_library):
+            col["MHWI_Equipment_Path"] = model
+        return success
+    return _export_mod3(filePath, options)
+
+
+def _export_mod3(filePath, options, joint=None, target=None):
     # 可能需要警告的情况
     # 某个网格对象不符合网格命名格式 #TODO
     # 某个顶点组有权重但没有对应的绑定骨骼 #TODO
@@ -323,7 +340,7 @@ def exportMHWMod3File(filePath, options):
     mod3ExportStartTime = time.time()
 
     # 切换物体模式
-    if bpy.context and bpy.context.active_object != None:
+    if bpy.context.active_object and bpy.context.active_object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
 
     # 获取要导出的mod3集合
@@ -375,6 +392,8 @@ def exportMHWMod3File(filePath, options):
         print(f"{i18n('Target Armature:')} {armatureName}")
         mod3File.skeleton = Skeleton()
         exportArmatureData, boneIndexDict = parseArmatureData(mod3File.skeleton, armatureObj, errorDict)
+        if joint:
+            joint.armature = exportArmatureData
     else:
         armatureName = "None"
         print(f"{i18n('Target Armature: None')}")
@@ -410,7 +429,14 @@ def exportMHWMod3File(filePath, options):
         for obj in exportObjs:
             subMeshCount += 1
             # 创建克隆网格对象
-            cloneObj = createCloneMesh(obj, dg, deleteCopiedMeshList, lang)
+            samples = None
+            if joint:
+                try:
+                    cloneObj, samples = joint.clone(obj, dg, lodVal & 1)
+                except (ValueError, RuntimeError) as error:
+                    raise ShapeExportError(f"{obj.name}: {error}") from error
+            else:
+                cloneObj = createCloneMesh(obj, dg, deleteCopiedMeshList, lang)
 
             # 获取groupID
             groupID = parseMeshGroupID(obj, groupIDList, lang)
@@ -428,13 +454,20 @@ def exportMHWMod3File(filePath, options):
                 hasUVDoubling = checkObjForUVDoubling(cloneObj)
                 if hasUVDoubling:
                     try:
-                        solveRepeatedUVs(cloneObj)
+                        if joint:
+                            solveRepeatedUVs(cloneObj, joint.copy_mesh)
+                        else:
+                            solveRepeatedUVs(cloneObj)
                     except Exception as err:
+                        if joint:
+                            raise ShapeExportError(f"{obj.name}: UV split failed: {err}") from err
                         raiseWarning(f"{i18n('Failed to solve repeated UVs.')} {str(err)}")
             if options["preserveSharpEdges"]:
                 try:
                     splitSharpEdges(cloneObj)
                 except Exception as err:
+                    if joint:
+                        raise ShapeExportError(f"{obj.name}: sharp edge split failed: {err}") from err
                     raiseWarning(f"{i18n('Failed to split sharp edges.')} {str(err)}")
 
             # 如果当前网格对象含有非三角面，则强制三角化
@@ -443,6 +476,12 @@ def exportMHWMod3File(filePath, options):
                 triangulateMesh(cloneObj)
 
             evaluatedData = cloneObj.data
+            if samples:
+                try:
+                    source_ids = samples.split_sources(evaluatedData)
+                except ShapeExportError as error:
+                    raise ShapeExportError(f"{obj.name}: {error}") from error
+                emitted_sources = []
 
             # 正式解析网格数据
             meshEntry = Mesh()
@@ -533,6 +572,8 @@ def exportMHWMod3File(filePath, options):
                 # 解析顶点坐标数据
                 vertex = evaluatedData.vertices[currentVertIndex]
                 vertexPosList.append(vertex.co)
+                if samples:
+                    emitted_sources.append(source_ids[currentVertIndex])
 
                 # 解析顶点法向和切向数据
                 loopTangent = loop.tangent * 1.001 * 127
@@ -581,6 +622,12 @@ def exportMHWMod3File(filePath, options):
             meshInfo.meshIndex = obj.data.get("Mod3_Mesh_Index", 1)
 
             mod3File.meshDict[lodIndex].append(meshEntry)
+            if samples:
+                linear = np.array(transform.to_3x3(), dtype=np.float64)
+                displacements = {name: (delta[emitted_sources] @ linear.T).astype('<f4')
+                                 for name, delta in samples.keys.items()}
+                joint.records[meshEntry] = (meshEntry.vertexDict["Position"].astype('<f4'),
+                                            np.asarray(meshEntry.faceList).ravel(), displacements)
 
             # 若网格对象中存在松散顶点，则添加报错
             if any([vertIndex not in UVDict["UV1"] for vertIndex in range(verticeCount)]):
@@ -640,12 +687,12 @@ def exportMHWMod3File(filePath, options):
 
     # 清理引用数据，参数，对象等
     evaluatedData = None
-    if exportArmatureData != None:
+    if exportArmatureData != None and not joint:
         bpy.data.armatures.remove(exportArmatureData)
     for mesh in deleteCopiedMeshList:
         bpy.data.objects.remove(mesh, do_unlink=True)
         # bpy.data.meshes.remove(mesh)
-    if "clonedMod3Meshes" in bpy.data.collections:
+    if not joint and "clonedMod3Meshes" in bpy.data.collections:
         bpy.data.collections.remove(bpy.data.collections["clonedMod3Meshes"])
     deleteCopiedMeshList.clear()
 
@@ -661,7 +708,11 @@ def exportMHWMod3File(filePath, options):
     mod3WriteStartTime = time.time()
 
     mod3File = buildMod3File(mod3File, targetCollection, groupIDList)
-    writeMod3File(mod3File, filePath)
+    if joint:
+        count = write_joint(filePath, *target, mod3File, joint.records, writeMod3File)
+        options["shapeSummary"] = f"MOD3 + {count} .mhwishape → {target[1]}"
+    else:
+        writeMod3File(mod3File, filePath)
 
     mod3WriteEndTime = time.time()
     mod3WriteExportTime = mod3WriteEndTime - mod3WriteStartTime
