@@ -6,6 +6,7 @@ import glob
 import time
 import datetime
 from pathlib import Path
+from uuid import uuid4
 import numpy as np
 from math import floor
 from .....common.i18n.i18n import i18n
@@ -22,7 +23,7 @@ from .mod3_functions import importSkeleton, createMaterialDict, importLODGroup, 
     parseVertexDict, calulateBoundingBoxes, transVertexToBoneLocal, hideLODCollections
 from .mod3_export_errors import printMod3ErrorDict, showMHWMod3ErrorWindow
 from .shape_samples import ExportScene, ShapeExportError
-from .shape_output import equipment_target, write_joint
+from .shape_output import write_joint
 from ..ctc.blender_ctc import importMHWCTCFile
 
 from ..mrl3.file_mrl3 import readMrl3File
@@ -276,21 +277,31 @@ def importMHWMod3File(filePath, options):
 
 
 
+def shape_output_owner(collection):
+    # Store references on the scene so renaming a collection keeps its files
+    # and duplicating a collection does not copy ownership of those files.
+    prop = "MHWI_Shape_Output_Owners"
+    for scene in bpy.data.scenes:
+        for owner, source in scene.get(prop, {}).items():
+            if source == collection and len(owner) == 32 and all(c in '0123456789abcdef' for c in owner):
+                return owner
+    scene = bpy.context.scene
+    if prop not in scene:
+        scene[prop] = {}
+    owner = uuid4().hex
+    scene[prop][owner] = collection
+    return owner
+
+
 def exportMHWMod3File(filePath, options):
     if options.get("exportShapeKeys"):
         path = Path(bpy.path.abspath(filePath)).resolve()
-        col = options["targetCollection"]
-        fallback = options.get("equipmentPath") or (col.get("MHWI_Equipment_Path", "") if col else "")
-        model, directory = equipment_target(path, fallback)
         with ExportScene() as scene:
-            success = _export_mod3(str(path), options, scene, (model, directory))
-        if success and (not col.library or col.override_library):
-            col["MHWI_Equipment_Path"] = model
-        return success
+            return _export_mod3(str(path), options, scene)
     return _export_mod3(filePath, options)
 
 
-def _export_mod3(filePath, options, joint=None, target=None):
+def _export_mod3(filePath, options, joint=None):
     # 可能需要警告的情况
     # 某个网格对象不符合网格命名格式 #TODO
     # 某个顶点组有权重但没有对应的绑定骨骼 #TODO
@@ -709,8 +720,8 @@ def _export_mod3(filePath, options, joint=None, target=None):
 
     mod3File = buildMod3File(mod3File, targetCollection, groupIDList)
     if joint:
-        count = write_joint(filePath, *target, mod3File, joint.records, writeMod3File)
-        options["shapeSummary"] = f"MOD3 + {count} .mhwishape → {target[1]}"
+        count = write_joint(filePath, shape_output_owner(targetCollection), mod3File, joint.records, writeMod3File)
+        options["shapeSummary"] = f"MOD3 + {count} .mhwishape → {Path(filePath).parent}"
     else:
         writeMod3File(mod3File, filePath)
 

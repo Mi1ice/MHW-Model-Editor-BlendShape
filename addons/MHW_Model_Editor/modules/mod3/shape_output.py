@@ -1,4 +1,4 @@
-"""Write MHWI_EQUIPMENT_V2 against the bytes emitted by this MOD3 export."""
+"""Write MHWI_EQUIPMENT_V3 beside the MOD3 whose bytes it describes."""
 import hashlib
 import json
 from pathlib import Path
@@ -12,21 +12,7 @@ import numpy as np
 from .shape_samples import ShapeExportError
 
 
-MODEL = re.compile(r"pl/[fm]_equip/[a-z0-9_-]+/(helm|body|arm|wst|leg)/mod/[a-z0-9_-]+\.mod3")
-SLOTS = {'helm': 'head', 'body': 'body', 'arm': 'arms', 'wst': 'waist', 'leg': 'legs'}
-
-
-def equipment_target(path, fallback):
-    model = '/'.join(path.parts[-6:]).lower()
-    if MODEL.fullmatch(model):
-        return model, path.parents[5] / 'plugins' / 'MHWI-BlendShape'
-    model = fallback.replace('\\', '/').strip().lower()
-    if not MODEL.fullmatch(model):
-        raise ShapeExportError("Export under pl/f_equip or pl/m_equip, or specify the game's equipment resource path")
-    return model, path.parent / 'MHWI-BlendShape'
-
-
-def shape_text(raw, model, ordinal, record, samples):
+def shape_text(raw, ordinal, record, samples):
     table, vb, ib = struct.unpack_from('<3Q', raw, 72)
     at = table + record * 80
     count, = struct.unpack_from('<H', raw, at + 2)
@@ -44,10 +30,9 @@ def shape_text(raw, model, ordinal, record, samples):
     if (not np.isfinite(positions).all() or not np.array_equal(positions, expected_positions)
             or not np.array_equal(triangles.astype(np.int32) - index_base, expected_faces)):
         raise ShapeExportError(f"Serialized vertices or triangles differ at LOD 0/{ordinal}")
-    slot = SLOTS[MODEL.fullmatch(model).group(1)]
     pos_hash = hashlib.sha256(positions.tobytes()).hexdigest()
     idx_hash = hashlib.sha256(triangles.tobytes()).hexdigest()
-    rows = [f"MHWI_EQUIPMENT_V2 {slot} {model} 0 {ordinal} {record} {offset} {before} {index_base} {first} "
+    rows = [f"MHWI_EQUIPMENT_V3 0 {ordinal} {record} {offset} {before} {index_base} {first} "
             f"{count} {indices} {vb_size} {ib_size} {stride} {pos_hash} {idx_hash} {len(deltas)}"]
     for name, delta in deltas.items():
         if (not name or any(ord(c) < 32 or ord(c) == 127 for c in name)
@@ -87,19 +72,18 @@ def publish(files, obsolete):
         raise
 
 
-def write_joint(path, model, directory, mod3, records, write_mod3):
+def write_joint(path, owner, mod3, records, write_mod3):
     path = Path(path)
-    tag = hashlib.sha256(model.encode()).hexdigest()[:12]
-    prefix = f"mhwi-{Path(model).stem}-{tag}-lod0-"
-    directory.mkdir(parents=True, exist_ok=True)
-    lock = directory / (prefix + 'export.lock')
+    directory = path.parent
+    prefix = f"mhwi-{owner}-lod0-"
+    lock = directory / '.mhwi-joint-export.lock'
     try:
         lock.mkdir()
     except FileExistsError:
         raise ShapeExportError(f"Another export is using {lock}. If Blender exited unexpectedly, inspect the files before removing the lock.")
     try:
-        with TemporaryDirectory(dir=path.parent) as model_tmp, TemporaryDirectory(dir=directory) as shapes_tmp:
-            staged_model = Path(model_tmp) / path.name
+        with TemporaryDirectory(dir=directory) as staging:
+            staged_model = Path(staging) / path.name
             write_mod3(mod3, str(staged_model))
             raw = staged_model.read_bytes()
             table, = struct.unpack_from('<Q', raw, 72)
@@ -115,18 +99,14 @@ def write_joint(path, model, directory, mod3, records, write_mod3):
                 if lod & 1:
                     if mesh in records:
                         dest = directory / f"{prefix}{ordinal}.mhwishape"
-                        staged = Path(shapes_tmp) / dest.name
-                        staged.write_bytes(shape_text(raw, model, ordinal, record, records[mesh]).encode('utf-8'))
+                        staged = Path(staging) / dest.name
+                        staged.write_bytes(shape_text(raw, ordinal, record, records[mesh]).encode('utf-8'))
                         files.append((dest, staged))
                     ordinal += 1
             owned = set()
             for old in directory.glob(prefix + '*.mhwishape'):
                 if not re.fullmatch(re.escape(prefix) + r'\d+\.mhwishape', old.name):
                     continue
-                with old.open('rb') as stream:
-                    header = stream.readline(1024).split()
-                if len(header) < 3 or header[0] != b'MHWI_EQUIPMENT_V2' or header[2] != model.encode():
-                    raise ShapeExportError(f"Conflicting shape file: {old}")
                 owned.add(old)
             publish(files, sorted(owned.difference(dest for dest, _ in files)))
             return len(files) - 1

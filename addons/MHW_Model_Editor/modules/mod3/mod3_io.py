@@ -393,8 +393,6 @@ class ExportMHWMod3(Operator, ExportHelper):
     # mod3导出设置
     exportShapeKeys: BoolProperty(name="Export Equipment Shape Keys", default=False,
         description="Also export .mhwishape files for keyed LOD 0 equipment meshes")
-    equipmentPath: StringProperty(name="Equipment Resource Path", default="", options={'SKIP_SAVE'},
-        description="For exports outside the game folder layout, e.g. pl/f_equip/pl014_0000/body/mod/f_body014_0000.mod3")
     selectedOnly: BoolProperty(
         name="Only Selected Meshes",
         description="Only export selected meshes",
@@ -524,8 +522,6 @@ class ExportMHWMod3(Operator, ExportHelper):
         row.prop(self, "preserveSharpEdges")
 
         col.prop(self, "exportShapeKeys")
-        if self.exportShapeKeys:
-            col.prop(self, "equipmentPath")
 
         row = col.row(align=True)
         row.scale_y = 1.1
@@ -547,7 +543,7 @@ class ExportMHWMod3(Operator, ExportHelper):
                    "useBlenderMaterialName": self.useBlenderMaterialName, "exportBoundingBoxes": self.exportBoundingBoxes,
                    "autoSolveRepeatedUVs": self.autoSolveRepeatedUVs, "preserveSharpEdges": self.preserveSharpEdges,
                    "invisibleMantlesModFix": self.invisibleMantlesModFix,
-                   "exportShapeKeys": self.exportShapeKeys, "equipmentPath": self.equipmentPath}
+                   "exportShapeKeys": self.exportShapeKeys}
 
         version = str(editorVersion[0]) + "." + str(editorVersion[1])
         print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")

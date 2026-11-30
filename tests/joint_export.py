@@ -2,11 +2,13 @@
 import addon_utils
 import bmesh
 import bpy
+from hashlib import sha256
 from mathutils import Matrix
 import importlib
 import numpy as np
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -17,6 +19,7 @@ checkout = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(checkout.parent))
 sys.dont_write_bytecode = True
 checker = Path(sys.argv[sys.argv.index('--') + 1]) if '--' in sys.argv else None
+float_reader = checker.with_name('equipment_shape_file.exe') if checker else None
 
 
 def collection(name, parent):
@@ -42,13 +45,25 @@ def run(path, **options):
     return bpy.ops.mhw_mod3.export_mhw_mod3(filepath=str(path), exportShapeKeys=True, **options)
 
 
+def file_hashes(directory):
+    return {file.name: sha256(file.read_bytes()).digest() for file in directory.iterdir() if file.is_file()}
+
+
+def verify_offsets(root, shape, *keys):
+    if checker:
+        reference = shape.with_suffix('.f32')
+        reference.write_bytes(np.asarray(keys, dtype='<f4').tobytes())
+        subprocess.run([str(float_reader), str(root), str(shape)], check=True)
+        reference.unlink()
+
+
 def verify_pair(model, shape, ordinal):
     raw = model.read_bytes()
     rows = shape.read_text(encoding='utf-8').splitlines()
     h = rows[0].split()
-    assert int(h[4]) == ordinal
+    assert h[:3] == ['MHWI_EQUIPMENT_V3', '0', str(ordinal)] and len(h) == 16
     table, vb, ib = struct.unpack_from('<3Q', raw, 72)
-    at = table + 80 * int(h[5])
+    at = table + 80 * int(h[3])
     count, = struct.unpack_from('<H', raw, at + 2)
     sub, offset, _, first, indices, before = struct.unpack_from('<6I', raw, at + 16)
     stride = raw[at + 14]
@@ -68,6 +83,10 @@ def verify_pair(model, shape, ordinal):
              (line.split() for line in rows[start:rows.index('end', start)])}
     assert delta == {i: (v, 0, 0) for i, v in touched.items()}, (delta, touched)
     assert '"zero" all 0 0 0' in rows
+    expected = np.zeros((count, 3))
+    for vertex, x in touched.items():
+        expected[vertex, 0] = x
+    verify_offsets(model.parents[5], shape, expected, np.zeros_like(expected))
     if checker:
         subprocess.run([str(checker), str(model.parents[5]), str(shape)], check=True)
 
@@ -78,6 +97,7 @@ def main(root):
     lod = collection('LOD 0 - body', col)
     scene = bpy.context.scene
     scene.mhw_mod3_toolpanel.exportMod3Collection = col
+    col['MHWI_Equipment_Path'] = 'obsolete/invalid/ignored'
     obj = mesh_obj("Group_0_Sub_0__cloth", lod,
                    [(0,0,0), (1,0,0), (1,1,0), (0,1,0), (0,0,0), (-1,0,0), (0,-1,0)],
                    [(0,1,2), (0,2,3), (4,5,6)])
@@ -91,8 +111,9 @@ def main(root):
     obj.select_set(True)
     path = root / 'pl/f_equip/pl014_0000/body/mod/f_body014_0000.mod3'
     path.parent.mkdir(parents=True)
-    shapes = root / 'plugins/MHWI-BlendShape'
+    shapes = path.parent
     assert run(path) == {'FINISHED'}
+    assert 'equipmentPath' not in bpy.ops.mhw_mod3.export_mhw_mod3.get_rna_type().properties
     shape, = shapes.glob('*.mhwishape')
     verify_pair(path, shape, 0)
     first_bytes = shape.read_bytes()
@@ -112,19 +133,27 @@ def main(root):
     for key in obj.data.shape_keys.key_blocks:
         key.data[point].co.x -= .5
     front = collection("LOD ALL - first", col)
-    mesh_obj("Group_1_Sub_0__trim", front, [(0,0,0),(1,0,0),(0,1,0)], [(0,1,2)])
+    trim = mesh_obj("Group_1_Sub_0__trim", front, [(0,0,0),(1,0,0),(0,1,0)], [(0,1,2)])
+    trim.shape_key_add(name='Basis')
+    trim_key = trim.shape_key_add(name='袖口', from_mix=False)
+    for vertex in trim_key.data:
+        vertex.co.x += .125
     unrelated = shapes / 'author.txt'
     unrelated.write_text('keep')
     assert run(path) == {'FINISHED'}
-    assert not shape.exists()
-    shape, = shapes.glob('*.mhwishape')
+    trim_shape = shape
+    shape, = set(shapes.glob('*.mhwishape')) - {trim_shape}
     verify_pair(path, shape, 1)
+    verify_offsets(root, trim_shape, [(12.5, 0, 0)] * 3)
     if checker:
-        stale = root / 'old.mhwishape'
+        subprocess.run([str(checker), str(root), str(trim_shape), str(shape)], check=True)
+        stale = shapes / 'old.mhwishape'
         stale.write_bytes(first_bytes)
-        assert subprocess.run([str(checker), str(root), str(stale)]).returncode != 0
+        rejected = subprocess.run([str(checker), str(root), str(stale)], capture_output=True)
+        assert rejected.returncode == 1 and b'base_mismatch' in rejected.stderr, rejected.stderr
+        stale.unlink()
 
-    previous = path.read_bytes(), shape.read_bytes()
+    previous = file_hashes(shapes)
     mirror = obj.modifiers.new('mirror-test', 'MIRROR')
     try:
         run(path)
@@ -133,16 +162,18 @@ def main(root):
     else:
         raise AssertionError("unsupported modifier was accepted")
     obj.modifiers.remove(mirror)
-    assert previous == (path.read_bytes(), shape.read_bytes())
+    assert previous == file_hashes(shapes)
     assert abs(sleeve.value - .6) < 1e-6 and bpy.context.view_layer.objects.active == obj
     assert not any(c.name.startswith('MHWI export work') for c in bpy.data.collections)
 
-    # Exercise rollback after the MOD3 replacement has already succeeded.
+    # Fail only after both the MOD3 and first sidecar have changed on disk.
     replace = Path.replace
     obj.location.y = 1
+    trim_key.data[0].co.z += 1
     def fail_sidecar(src, dest):
         if dest == shape:
-            assert path.read_bytes() != previous[0]
+            partial = file_hashes(shapes)
+            assert all(partial[p.name] != previous[p.name] for p in (path, trim_shape))
             raise PermissionError("locked sidecar")
         return replace(src, dest)
     with patch.object(Path, 'replace', fail_sidecar):
@@ -152,7 +183,7 @@ def main(root):
             assert 'locked sidecar' in str(error), error
         else:
             raise AssertionError("failed publish was accepted")
-    assert previous == (path.read_bytes(), shape.read_bytes())
+    assert previous == file_hashes(shapes)
     assert unrelated.read_text() == 'keep'
     obj.location.y = 0
 
@@ -172,11 +203,21 @@ def main(root):
     finally:
         obj.hide_viewport = False
 
+    bpy.data.objects.remove(trim, do_unlink=True)
+    col.name = 'Renamed equipment collection'
+    assert run(path) == {'FINISHED'}
+    assert trim_shape.exists() and not shape.exists()
+    verify_pair(path, trim_shape, 0)
+    work = root / 'author workspace'
+    work.mkdir()
+    assert run(work / 'cloth.mod3') == {'FINISHED'}
+    assert (work / trim_shape.name).read_bytes() == trim_shape.read_bytes()
+
     # An ordinary model export remains independent of sidecar generation.
-    ordinary = root / 'ordinary.mod3'
-    sidecar_bytes = shape.read_bytes()
+    ordinary = work / 'ordinary.mod3'
+    before = file_hashes(work)
     assert bpy.ops.mhw_mod3.export_mhw_mod3(filepath=str(ordinary)) == {'FINISHED'}
-    assert ordinary.is_file() and shape.read_bytes() == sidecar_bytes
+    assert ordinary.is_file() and file_hashes(work) == {**before, ordinary.name: sha256(ordinary.read_bytes()).digest()}
     print('PASS: UV and sharp splits, coincident layers, reordering, stale pair, rollback, ordinary MOD3')
 
 
@@ -196,14 +237,20 @@ def check_deformed_quad(root):
     obj.scale = (2, 1, 3)
     obj.rotation_euler.z = .3
     obj.location = (3, 2, -1)
-    def reference(weight):
+    def reference(weight, local=False):
         key.value = weight
         bpy.context.view_layer.update()
         evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        if local:
+            return np.array([tuple(v.co) for v in evaluated.data.vertices])
         matrix = Matrix.Scale(100, 4) @ Matrix.Rotation(-np.pi/2, 4, 'X') @ obj.matrix_world
         return np.array([tuple(matrix @ v.co) for v in evaluated.data.vertices])
     base = reference(0)
     expected = reference(1) - base
+    local_delta = reference(1, local=True) - reference(0, local=True)
+    rotation = Matrix.Rotation(-np.pi/2, 4, 'X')
+    linear = (Matrix.Scale(100, 4) @ rotation @ obj.matrix_world).to_3x3()
+    exact = [np.asarray(linear) @ delta for delta in local_delta]
     # Pose the skin after taking the independent bind-space reference.
     bones = bpy.data.armatures.new('test-rig')
     rig = bpy.data.objects.new('test-rig', bones)
@@ -221,31 +268,41 @@ def check_deformed_quad(root):
     skin.object = rig
     assert np.max(np.abs(reference(0) - base)) > 100
     key.value = .6
-    # First use outside a game directory supplies the resource path once.
-    path = root / 'my-quad.mod3'
-    resource = 'pl/f_equip/pl001_0000/helm/mod/f_helm001_0000.mod3'
-    assert run(path, equipmentPath=resource) == {'FINISHED'}
+    work = root / 'author workspace'
+    other = file_hashes(work)
+    path = work / 'my-quad.mod3'
+    col['MHWI_Equipment_Path'] = 'pl/f_equip/pl777_0000/body/mod/old.mod3'
     assert run(path) == {'FINISHED'}
-    shape, = (root / 'MHWI-BlendShape').glob('*.mhwishape')
+    shape, = [p for p in work.glob('*.mhwishape') if p.name not in other]
     lines = shape.read_text(encoding='utf-8').splitlines()
     h = lines[0].split()
-    assert h[2] == resource and int(h[11]) == 6
+    assert h[:4] == ['MHWI_EQUIPMENT_V3', '0', '0', '0'] and int(h[9]) == 6
     raw = path.read_bytes()
     vb, = struct.unpack_from('<Q', raw, 80)
-    pos = np.ndarray((4,3), '<f4', raw, vb, (int(h[14]),4))
+    pos = np.ndarray((4,3), '<f4', raw, vb, (int(h[12]),4))
     got = np.zeros((4,3))
     for row in lines[2:-1]:
         i, *xyz = row.split()
         got[int(i)] = list(map(float, xyz))
+    ordered_reference = []
     for i, point in enumerate(pos):
         matches = np.flatnonzero(np.all(np.isclose(base, point, rtol=0, atol=.0001), axis=1))
         assert len(matches) == 1
         np.testing.assert_allclose(got[i], expected[matches[0]], rtol=0, atol=.0001)
+        ordered_reference.append(exact[matches[0]])
     assert abs(key.value - .6) < 1e-6
+    if checker:
+        install = root / 'pl/f_equip/pl001_0000/helm/mod'
+        install.mkdir(parents=True)
+        shutil.copy2(path, install / 'f_helm001_0000.mod3')
+        installed = Path(shutil.copy2(shape, install))
+        subprocess.run([str(checker), str(root), str(installed)], check=True)
+        verify_offsets(root, installed, ordered_reference)
     obj.shape_key_remove(key)
     assert run(path) == {'FINISHED'} and not shape.exists()
+    assert file_hashes(work) == {**other, path.name: sha256(path.read_bytes()).digest()}
     assert rig.pose.bones['MhBone_000'].location.x == 4
-    print('PASS: triangulation, bind pose, Smooth, masked key, object transform, remembered path, last key removed')
+    print('PASS: triangulation, bind pose, Smooth, masked key, arbitrary directory, isolated last-key cleanup')
 
 
 if __name__ == '__main__':

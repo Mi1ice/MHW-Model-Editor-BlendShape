@@ -5,12 +5,12 @@
 此 fork 于 2026-11-30 为 MOD3 导出窗口增加 **同时导出装备形态键 / Export Equipment Shape Keys**。勾选后，每个带相对形态键的 LOD 0 子网格各生成一份 `.mhwishape`，供 MHWI Blend Shape 装备运行时使用。作者可继续在原对象上修改、拆 UV 或调整子网格顺序，每次导出都会按本次 MOD3 的最终顶点重新匹配。
 
 1. 在 **File → Export → MHW MOD3** 中选择装备集合，勾选 **同时导出装备形态键**。每个要导出的键应直接相对 Basis。导出使用单键满权重的位移，游戏内可分别调权和叠加。
-2. 模型导出到 `<根目录>/pl/f_equip/…` 或 `<根目录>/pl/m_equip/…` 时，插件推导资源路径，并将配套文件写入 `<根目录>/plugins/MHWI-BlendShape/`。在自选工作目录导出时，首次填入游戏内完整资源路径，例如 `pl/f_equip/pl014_0000/body/mod/f_body014_0000.mod3`。成功后集合会记住该路径，配套文件写入模型旁的 `MHWI-BlendShape/`。保存工程即可在下次打开时沿用。
-3. 重导出时请保留生成的配套文件名。导出器会更新同一目标的文件，移除该目标已消失的形态键子网格对应的旧文件。如果游戏已加载旧基础模型，需要让游戏重新加载配套的 MOD3；仅替换已加载子网格的键时，可使用运行时的形态键重载。
+2. 选择 MOD3 的保存位置。无论使用游戏装备目录还是自己的工作目录，每个带键的 LOD 0 子网格都会在模型旁生成一份 V3 文件。打包时把 MOD3 和配套文件一起放入目标装备模型目录。
+3. 首次联合导出后保存 Blender 工程，以便下次打开时沿用集合的文件前缀。请保留工作目录里生成的配套文件名。重导出会更新本集合的配套文件，并清理已移除子网格或最后一个键对应的旧文件。关闭「同时导出装备形态键」可单独导出 MOD3。
 
 联合导出在临时副本上以 Basis 和蒙皮前顶点采样，保留作者滑块。带键目标支持 UV 缝拆点、锐边拆点、三角化，以及经顶点身份检查的 Lattice、Simple Deform 和 Smooth。镜像、细分等其他启用的修改器会报告对象与修改器名称。运行时按位移线性叠加，非线性修改器的中间权重效果可能与 Blender 的逐帧求值不同。
 
-后台回归可用 `blender -b --factory-startup --python-exit-code 1 -P tests/joint_export.py`，末尾可加 `-- <check_equipment_shapes.exe>` 以独立读取器验证模型与形态键配对。
+后台回归可用 `blender -b --factory-startup --python-exit-code 1 -P tests/joint_export.py`。末尾加 `-- <check_equipment_shapes.exe>` 可核对模型配对，并使用同一离线构建目录中的 `equipment_shape_file.exe` 对照 Blender 参考逐点检查 float32 位移。
 
 **[Download MHW Model Editor](https://github.com/chikichikibangbang/MHW_Model_Editor/archive/refs/heads/main.zip)**
 
