@@ -13,8 +13,11 @@ bl_info = {
     "category": 'Import-Export'
 }
 
+# The extension loader removes the public bl_info before calling register().
+_updater_info = bl_info
+
 def register():
-    addon_updater_ops.register(bl_info)
+    addon_updater_ops.register(_updater_info)
     addon_register()
 
 def unregister():

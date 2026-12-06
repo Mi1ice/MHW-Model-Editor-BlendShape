@@ -2,6 +2,8 @@
 import bpy
 import numpy as np
 
+from .shape_selection import export_key_names
+
 
 class ShapeExportError(ValueError):
     pass
@@ -109,7 +111,8 @@ class ExportScene:
         source.hide_viewport = False
         source.hide_set(False)
         keys = source.data.shape_keys
-        exported = list(keys.key_blocks)[1:] if keys and lod0 else []
+        names = export_key_names(obj) if lod0 else []
+        exported = [keys.key_blocks[name] for name in names]
         if keys:
             if keys == obj.data.shape_keys:
                 raise ShapeExportError("Could not isolate shape key data")
@@ -118,12 +121,13 @@ class ExportScene:
             keys.animation_data_clear()
             source.show_only_shape_key = False
             for key in list(keys.key_blocks)[1:]:
-                if exported and key.relative_key != keys.reference_key:
-                    raise ShapeExportError(f"{key.name} is not relative to Basis")
                 key.slider_min = min(key.slider_min, 0)
                 key.slider_max = max(key.slider_max, 1)
                 key.mute = False
                 key.value = 0
+            for key in exported:
+                if key.relative_key != keys.reference_key:
+                    raise ShapeExportError(f"{key.name} is not relative to Basis")
         for modifier in list(source.modifiers):
             if modifier.type == 'ARMATURE':
                 source.modifiers.remove(modifier)  # export before skeletal animation

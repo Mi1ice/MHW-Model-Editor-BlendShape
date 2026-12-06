@@ -322,6 +322,85 @@ def check_deformed_quad(root):
     print('PASS: triangulation, bind pose, Smooth, masked key, arbitrary directory, isolated last-key cleanup')
 
 
+def check_selection(root):
+    bpy.ops.scene.new(type='EMPTY')
+    col = collection('selection.mod3', bpy.context.scene.collection)
+    col['~TYPE'] = 'MHW_MOD3_COLLECTION'
+    bpy.context.scene.mhw_mod3_toolpanel.exportMod3Collection = col
+    objects = []
+    for index in range(2):
+        obj = mesh_obj(f'Group_0_Sub_{index}__part', col, [(0,0,0),(1,0,0),(0,1,0)], [(0,1,2)])
+        obj.shape_key_add(name='基准')
+        for name, distance in [('张口', .125), ('辅助', .25)]:
+            key = obj.shape_key_add(name=name, from_mix=False)
+            for vertex in key.data:
+                vertex.co.x += distance * (index + 1)
+            key.value = .3
+        objects.append(obj)
+
+    def choose(obj, action, key_name=''):
+        bpy.context.view_layer.objects.active = obj
+        return bpy.ops.mhw_mod3.choose_export_keys(action=action, key_name=key_name)
+
+    def source_state(obj):
+        keys = obj.data.shape_keys
+        return (tuple(tuple(v.co) for v in obj.data.vertices),
+                tuple(tuple(p.vertices) for p in obj.data.polygons), keys.reference_key.name,
+                tuple((k.name, k.value, k.relative_key.name, tuple(tuple(v.co) for v in k.data))
+                      for k in keys.key_blocks))
+
+    sources = [source_state(obj) for obj in objects]
+    directory = root / 'pl/f_equip/pl008_0000/body/mod'
+    directory.mkdir(parents=True)
+    model = directory / 'f_body008_0000.mod3'
+    assert run(model) == {'FINISHED'}
+    shapes = sorted(directory.glob('*.mhwishape'))
+    assert len(shapes) == 2
+    original = file_hashes(directory)
+    a, b = objects
+    assert choose(a, 'TOGGLE', '基准') == {'CANCELLED'}
+    assert choose(a, 'TOGGLE', '辅助') == {'FINISHED'}
+    assert choose(b, 'NONE') == {'FINISHED'}
+    assert choose(b, 'TOGGLE', '辅助') == {'FINISHED'}
+
+    # Persist the choices, then exercise the real export operator on the reopened project.
+    names = [obj.name for obj in objects]
+    project = root / 'selection.blend'
+    bpy.ops.wm.save_as_mainfile(filepath=str(project))
+    bpy.ops.wm.open_mainfile(filepath=str(project))
+    a, b = [bpy.data.objects[name] for name in names]
+    assert run(model) == {'FINISHED'}
+    assert file_hashes(directory)[model.name] == original[model.name]
+    for shape, name, dx in zip(shapes, ('张口', '辅助'), (12.5, 50)):
+        rows = shape.read_text(encoding='utf-8').splitlines()
+        assert rows[0].split()[-1] == '1' and rows[1] == f'"{name}" indexed'
+        assert rows[2:] == [f'{i} {dx:g} 0 0' for i in range(3)] + ['end']
+        verify_offsets(root, shape, [(dx, 0, 0)] * 3)
+    if checker:
+        subprocess.run([str(checker), str(root), *map(str, shapes)], check=True)
+
+    previous = file_hashes(directory)
+    a.data.shape_keys.key_blocks['张口'].relative_key = a.data.shape_keys.key_blocks['辅助']
+    try:
+        run(model)
+    except RuntimeError as error:
+        assert 'not relative to Basis' in str(error)
+    else:
+        raise AssertionError("invalid selected key was accepted")
+    a.data.shape_keys.key_blocks['张口'].relative_key = a.data.shape_keys.reference_key
+    assert file_hashes(directory) == previous
+    assert choose(a, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
+    assert file_hashes(directory) == {name: h for name, h in previous.items() if name != shapes[0].name}
+    assert choose(b, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
+    assert file_hashes(directory) == {model.name: original[model.name]}
+    for obj in (a, b):
+        assert choose(obj, 'ALL') == {'FINISHED'}
+    assert run(model) == {'FINISHED'} and file_hashes(directory) == original
+    assert [source_state(a), source_state(b)] == sources
+    print('PASS: per-object choices, subset V3 names and float32 deltas, Basis, saved choices, '
+          'zero-selection cleanup, rejected invalid selection, byte-identical MOD3 and all-selected outputs')
+
+
 def check_collection_ownership(root):
     bpy.ops.scene.new(type='EMPTY')
     scene = bpy.context.scene
@@ -370,5 +449,10 @@ if __name__ == '__main__':
                 main(Path(directory))
                 check_deformed_quad(Path(directory))
                 check_collection_ownership(Path(directory))
+                # The MOD3 writer stamps the current second into the header.
+                writer = importlib.import_module(f'{checkout.name}.addons.MHW_Model_Editor.modules.mod3.file_mod3')
+                with patch.object(writer, 'time') as clock:
+                    clock.time.return_value = 1600000000
+                    check_selection(Path(directory))
         finally:
             addon_utils.disable(checkout.name, default_set=True)

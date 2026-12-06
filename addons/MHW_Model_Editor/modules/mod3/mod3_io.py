@@ -522,6 +522,8 @@ class ExportMHWMod3(Operator, ExportHelper):
         row.prop(self, "preserveSharpEdges")
 
         col.prop(self, "exportShapeKeys")
+        if self.exportShapeKeys:
+            col.label(text="Choose keys in Mesh Data Properties", icon='INFO')
 
         row = col.row(align=True)
         row.scale_y = 1.1
