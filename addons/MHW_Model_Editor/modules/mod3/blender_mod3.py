@@ -722,7 +722,7 @@ def _export_mod3(filePath, options, joint=None):
     mod3File = buildMod3File(mod3File, targetCollection, groupIDList)
     if joint:
         count = write_joint(filePath, shape_output_owner(targetCollection), mod3File, joint.records, writeMod3File)
-        options["shapeSummary"] = f"MOD3 + {count} .mhwishape → {Path(filePath).parent}"
+        options["shapeSummary"] = f"MOD3 + {Path(filePath).with_suffix('.mhwishape').name} ({count} LOD 0)"
     else:
         writeMod3File(mod3File, filePath)
 

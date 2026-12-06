@@ -4,7 +4,7 @@ from bpy.types import Operator, OperatorFileListElement, Panel
 from bpy_extras.io_utils import ImportHelper, ExportHelper
 from bpy.props import StringProperty, BoolProperty, CollectionProperty, PointerProperty, EnumProperty, FloatProperty
 from .....common.i18n.i18n import i18n
-from ...config import __addon_name__, editorVersion
+from ...config import __addon_name__, editorBanner, editorWebsite
 from ..common.blender_functions import setModDirectoryFromFilePath
 from ..common.message_functions import textColors, raiseWarning
 from .blender_ctc import importMHWCTCFile, exportMHWCTCFile
@@ -81,11 +81,10 @@ class ImportMHWCTC(Operator, ImportHelper):
         options = {"targetArmature": mhw_ctc_toolpanel.importCTCArmature,
                    "mergeCollection": mhw_ctc_toolpanel.importCTCCollection, "loadCCL": self.loadCCL}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         # print(f"\n{textColors.BOLD}MHW Model Editor{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:
@@ -204,10 +203,9 @@ class ExportMHWCTC(Operator, ExportHelper):
         mhw_ctc_toolpanel = scene.mhw_ctc_toolpanel
         options = {"targetCollection": mhw_ctc_toolpanel.exportCTCCollection, "exportCCL": self.exportCCL}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:

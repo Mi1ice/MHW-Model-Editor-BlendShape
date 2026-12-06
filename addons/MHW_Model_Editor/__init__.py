@@ -16,14 +16,14 @@ from ...common.i18n.i18n import load_dictionary
 from bpy.props import PointerProperty
 # Add-on info
 bl_info = {
-    "name": "MHW Model Editor",
+    "name": "MHW Model Editor - BlendShape",
     "author": "诸葛不太亮, NSACloud",
     "blender": (2, 93, 0),
-    "version": (0, 12),
-    "description": "Import, edit and export MHW Model (mod3, mrl3, ctc, ccl) files.",
+    "version": (0, 12, 1),
+    "description": "Import, edit and export MHW models with MHWI BlendShape support",
     "warning": "",
-    "wiki_url": "https://github.com/chikichikibangbang/MHW_Model_Editor/wiki",
-    "tracker_url": "https://github.com/chikichikibangbang/MHW_Model_Editor/issues",
+    "wiki_url": "https://github.com/Mi1ice/MHW-Model-Editor-BlendShape#readme",
+    "tracker_url": "",
     "category": "Import-Export"
 }
 

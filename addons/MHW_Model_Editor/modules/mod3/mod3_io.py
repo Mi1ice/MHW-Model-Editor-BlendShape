@@ -5,7 +5,7 @@ from bpy.types import Operator, OperatorFileListElement, Panel
 from bpy_extras.io_utils import ImportHelper, ExportHelper
 from bpy.props import StringProperty, BoolProperty, CollectionProperty, PointerProperty, EnumProperty, FloatProperty
 
-from ...config import __addon_name__, editorVersion
+from ...config import __addon_name__, editorBanner, editorWebsite
 from ..common.blender_functions import setModDirectoryFromFilePath
 from ..common.message_functions import textColors, raiseWarning
 from .blender_mod3 import importMHWMod3File, exportMHWMod3File
@@ -323,10 +323,9 @@ class ImportMHWMod3(Operator, ImportHelper):
                    "importBoundingBoxes":self.importBoundingBoxes, "loadPhysics":self.loadPhysics,
                    "addNestedCollections":self.addNestedCollections}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         bpy.context.scene.mhw_mod3_toolpanel.importSettingsLoaded = True
 
@@ -547,10 +546,9 @@ class ExportMHWMod3(Operator, ExportHelper):
                    "invisibleMantlesModFix": self.invisibleMantlesModFix,
                    "exportShapeKeys": self.exportShapeKeys}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         mhw_mod3_toolpanel.exportSettingsLoaded = True
 

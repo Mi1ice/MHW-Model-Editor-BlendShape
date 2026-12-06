@@ -50,21 +50,31 @@ def file_hashes(directory):
     return {file.name: sha256(file.read_bytes()).digest() for file in directory.iterdir() if file.is_file()}
 
 
-def verify_offsets(root, shape, *keys):
+def blocks(path):
+    with path.open('rb') as stream:
+        magic, owner, count = stream.readline().split()
+        assert magic == b'MHWI_EQUIPMENT_V4' and len(owner) == 32
+        index = [tuple(map(int, stream.readline().split())) for _ in range(int(count))]
+        result = {ordinal: stream.read(size).decode('utf-8').splitlines() for ordinal, size in index}
+        assert not stream.read() and len(result) == len(index)
+        return result
+
+
+def verify_offsets(root, shape, ordinal, *keys):
     if checker:
-        reference = shape.with_suffix('.f32')
+        reference = shape.with_name(f'{shape.stem}-lod0-{ordinal}.f32')
         reference.write_bytes(np.asarray(keys, dtype='<f4').tobytes())
-        subprocess.run([str(float_reader), str(root), str(shape)], check=True)
+        subprocess.run([str(float_reader), str(root), '--block', str(shape), str(ordinal)], check=True)
         reference.unlink()
 
 
 def verify_pair(model, shape, ordinal):
     raw = model.read_bytes()
-    rows = shape.read_text(encoding='utf-8').splitlines()
+    rows = blocks(shape)[ordinal]
     h = rows[0].split()
-    assert h[:3] == ['MHWI_EQUIPMENT_V3', '0', str(ordinal)] and len(h) == 16
+    assert h[:2] == ['0', str(ordinal)] and len(h) == 15
     table, vb, ib = struct.unpack_from('<3Q', raw, 72)
-    at = table + 80 * int(h[3])
+    at = table + 80 * int(h[2])
     count, = struct.unpack_from('<H', raw, at + 2)
     sub, offset, _, first, indices, before = struct.unpack_from('<6I', raw, at + 16)
     stride = raw[at + 14]
@@ -87,7 +97,7 @@ def verify_pair(model, shape, ordinal):
     expected = np.zeros((count, 3))
     for vertex, x in touched.items():
         expected[vertex, 0] = x
-    verify_offsets(model.parents[5], shape, expected, np.zeros_like(expected))
+    verify_offsets(model.parents[5], shape, ordinal, expected, np.zeros_like(expected))
     if checker:
         subprocess.run([str(checker), str(model.parents[5]), str(shape)], check=True)
 
@@ -143,16 +153,16 @@ def main(root):
     unrelated.write_text('keep')
     assert run(path) == {'FINISHED'}
     trim_shape = shape
-    shape, = set(shapes.glob('*.mhwishape')) - {trim_shape}
+    assert shape == path.with_suffix('.mhwishape') and set(blocks(shape)) == {0,1}
     verify_pair(path, shape, 1)
-    verify_offsets(root, trim_shape, [(12.5, 0, 0)] * 3)
+    verify_offsets(root, trim_shape, 0, [(12.5, 0, 0)] * 3)
     if checker:
         subprocess.run([str(checker), str(root), str(trim_shape), str(shape)], check=True)
-        stale = shapes / 'old.mhwishape'
-        stale.write_bytes(first_bytes)
-        rejected = subprocess.run([str(checker), str(root), str(stale)], capture_output=True)
+        current = shape.read_bytes()
+        shape.write_bytes(first_bytes)
+        rejected = subprocess.run([str(checker), str(root), str(shape)], capture_output=True)
         assert rejected.returncode == 1 and b'base_mismatch' in rejected.stderr, rejected.stderr
-        stale.unlink()
+        shape.write_bytes(current)
 
     previous = file_hashes(shapes)
     mirror = obj.modifiers.new('mirror-test', 'MIRROR')
@@ -174,7 +184,7 @@ def main(root):
     def fail_sidecar(src, dest):
         if dest == shape:
             partial = file_hashes(shapes)
-            assert all(partial[p.name] != previous[p.name] for p in (path, trim_shape))
+            assert partial[path.name] != previous[path.name] and partial[shape.name] == previous[shape.name]
             raise PermissionError("locked sidecar")
         return replace(src, dest)
     with patch.object(Path, 'replace', fail_sidecar):
@@ -223,12 +233,12 @@ def main(root):
     bpy.data.objects.remove(trim, do_unlink=True)
     col.name = 'Renamed equipment collection'
     assert run(path) == {'FINISHED'}
-    assert trim_shape.exists() and not shape.exists()
+    assert set(blocks(shape)) == {0}
     verify_pair(path, trim_shape, 0)
     work = root / 'author workspace'
     work.mkdir()
     assert run(work / 'cloth.mod3') == {'FINISHED'}
-    assert (work / trim_shape.name).read_bytes() == trim_shape.read_bytes()
+    assert (work / 'cloth.mhwishape').read_bytes() == trim_shape.read_bytes()
 
     # An ordinary model export remains independent of sidecar generation.
     ordinary = work / 'ordinary.mod3'
@@ -291,12 +301,12 @@ def check_deformed_quad(root):
     col['MHWI_Equipment_Path'] = 'pl/f_equip/pl777_0000/body/mod/old.mod3'
     assert run(path) == {'FINISHED'}
     shape, = [p for p in work.glob('*.mhwishape') if p.name not in other]
-    lines = shape.read_text(encoding='utf-8').splitlines()
+    lines = blocks(shape)[0]
     h = lines[0].split()
-    assert h[:4] == ['MHWI_EQUIPMENT_V3', '0', '0', '0'] and int(h[9]) == 6
+    assert h[:3] == ['0', '0', '0'] and int(h[8]) == 6
     raw = path.read_bytes()
     vb, = struct.unpack_from('<Q', raw, 80)
-    pos = np.ndarray((4,3), '<f4', raw, vb, (int(h[12]),4))
+    pos = np.ndarray((4,3), '<f4', raw, vb, (int(h[11]),4))
     got = np.zeros((4,3))
     for row in lines[2:-1]:
         i, *xyz = row.split()
@@ -312,12 +322,12 @@ def check_deformed_quad(root):
         install = root / 'pl/f_equip/pl001_0000/helm/mod'
         install.mkdir(parents=True)
         shutil.copy2(path, install / 'f_helm001_0000.mod3')
-        installed = Path(shutil.copy2(shape, install))
+        installed = Path(shutil.copy2(shape, install / 'f_helm001_0000.mhwishape'))
         subprocess.run([str(checker), str(root), str(installed)], check=True)
-        verify_offsets(root, installed, ordered_reference)
+        verify_offsets(root, installed, 0, ordered_reference)
     obj.shape_key_remove(key)
-    assert run(path) == {'FINISHED'} and not shape.exists()
-    assert file_hashes(work) == {**other, path.name: sha256(path.read_bytes()).digest()}
+    assert run(path) == {'FINISHED'} and not blocks(shape)
+    assert file_hashes(work) == {**other, path.name: sha256(path.read_bytes()).digest(), shape.name: sha256(shape.read_bytes()).digest()}
     assert rig.pose.bones['MhBone_000'].location.x == 4
     print('PASS: triangulation, bind pose, Smooth, masked key, arbitrary directory, isolated last-key cleanup')
 
@@ -355,7 +365,8 @@ def check_selection(root):
     model = directory / 'f_body008_0000.mod3'
     assert run(model) == {'FINISHED'}
     shapes = sorted(directory.glob('*.mhwishape'))
-    assert len(shapes) == 2
+    shape, = shapes
+    assert shape == model.with_suffix('.mhwishape') and set(blocks(shape)) == {0,1}
     original = file_hashes(directory)
     a, b = objects
     assert choose(a, 'TOGGLE', '基准') == {'CANCELLED'}
@@ -371,11 +382,11 @@ def check_selection(root):
     a, b = [bpy.data.objects[name] for name in names]
     assert run(model) == {'FINISHED'}
     assert file_hashes(directory)[model.name] == original[model.name]
-    for shape, name, dx in zip(shapes, ('张口', '辅助'), (12.5, 50)):
-        rows = shape.read_text(encoding='utf-8').splitlines()
+    for ordinal, name, dx in zip((0,1), ('张口', '辅助'), (12.5, 50)):
+        rows = blocks(shape)[ordinal]
         assert rows[0].split()[-1] == '1' and rows[1] == f'"{name}" indexed'
         assert rows[2:] == [f'{i} {dx:g} 0 0' for i in range(3)] + ['end']
-        verify_offsets(root, shape, [(dx, 0, 0)] * 3)
+        verify_offsets(root, shape, ordinal, [(dx, 0, 0)] * 3)
     if checker:
         subprocess.run([str(checker), str(root), *map(str, shapes)], check=True)
 
@@ -390,14 +401,27 @@ def check_selection(root):
     a.data.shape_keys.key_blocks['张口'].relative_key = a.data.shape_keys.reference_key
     assert file_hashes(directory) == previous
     assert choose(a, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
-    assert file_hashes(directory) == {name: h for name, h in previous.items() if name != shapes[0].name}
+    assert set(blocks(shape)) == {1} and blocks(shape)[1][1] == '"辅助" indexed'
+    assert file_hashes(directory)[model.name] == original[model.name]
+
+    def cold_status(ordinal):
+        reply = subprocess.check_output([str(checker),str(root),'--mesh',
+                                         model.relative_to(root).as_posix(),str(ordinal)],encoding='utf-8')
+        return reply.split()[0]
+
+    if checker:
+        assert [cold_status(i) for i in (0,1)] == ['unconfigured','loaded']
     assert choose(b, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
-    assert file_hashes(directory) == {model.name: original[model.name]}
+    assert not blocks(shape) and file_hashes(directory)[model.name] == original[model.name]
+    if checker:
+        assert [cold_status(i) for i in (0,1)] == ['unconfigured','unconfigured']
     for obj in (a, b):
         assert choose(obj, 'ALL') == {'FINISHED'}
     assert run(model) == {'FINISHED'} and file_hashes(directory) == original
+    if checker:
+        assert [cold_status(i) for i in (0,1)] == ['loaded','loaded']
     assert [source_state(a), source_state(b)] == sources
-    print('PASS: per-object choices, subset V3 names and float32 deltas, Basis, saved choices, '
+    print('PASS: per-object choices, subset V4 names and float32 deltas, Basis, saved choices, '
           'zero-selection cleanup, rejected invalid selection, byte-identical MOD3 and all-selected outputs')
 
 
@@ -417,6 +441,22 @@ def check_collection_ownership(root):
 
     bpy.ops.scene.new(type='FULL_COPY')
     assert bpy.context.scene.mhw_mod3_toolpanel.exportMod3Collection != col
+    try:
+        run(path)
+    except RuntimeError as error:
+        assert str(path.with_suffix('.mhwishape')) in str(error)
+    else:
+        raise AssertionError('foreign owner overwritten')
+    legacy = work / 'legacy.mhwishape'
+    legacy.write_bytes(b'MHWI_EQUIPMENT_V3 0 0')
+    try:
+        run(legacy.with_suffix('.mod3'))
+    except RuntimeError as error:
+        assert str(legacy) in str(error)
+    else:
+        raise AssertionError('legacy file overwritten')
+    assert legacy.read_bytes() == b'MHWI_EQUIPMENT_V3 0 0' and not legacy.with_suffix('.mod3').exists()
+    legacy.unlink()
     assert run(work / 'copy.mod3') == {'FINISHED'}
     assert len(list(work.glob('*.mhwishape'))) == 2
     assert all(file_hashes(work)[name] == value for name, value in original.items())
@@ -433,7 +473,7 @@ def check_collection_ownership(root):
     mesh.shape_key_remove(mesh.data.shape_keys.key_blocks['hat'])
     assert run(path) == {'FINISHED'}
     own_shape, = [name for name in original if name.endswith('.mhwishape')]
-    assert not (work / own_shape).exists() and len(list(work.glob('*.mhwishape'))) == 1
+    assert not blocks(work / own_shape) and len(list(work.glob('*.mhwishape'))) == 2
     print('PASS: separate files after full scene copy; ownership survives scene deletion and reopening the project')
 
 

@@ -32,7 +32,7 @@ class WM_OT_MHW_GithubWebsite(Operator):
     bl_label = "Github"
 
     def execute(self, context):
-        webbrowser.open("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        webbrowser.open("https://github.com/Mi1ice/MHW-Model-Editor-BlendShape")
         return {'FINISHED'}
 
 class WM_OT_MHW_IfdianWebsite(Operator):

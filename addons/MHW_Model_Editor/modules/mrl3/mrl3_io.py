@@ -9,7 +9,7 @@ from bpy.props import StringProperty, BoolProperty, CollectionProperty, PointerP
 from bpy.types import Operator, OperatorFileListElement
 from ..common.general_function import splitNativesPath
 from ..common.message_functions import textColors, raiseWarning
-from ...config import __addon_name__, editorVersion
+from ...config import __addon_name__, editorBanner, editorWebsite
 
 
 class ImportMHWMrl3(Operator, ImportHelper):
@@ -44,10 +44,9 @@ class ImportMHWMrl3(Operator, ImportHelper):
         lang = bpy.context.preferences.view.language
         options = {"mrl3File": None, "mod3MatHashDict": {}, "parentCollection": None}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:
@@ -159,10 +158,9 @@ class ExportMHWMrl3(Operator, ExportHelper):
         mhw_mrl3_toolpanel = scene.mhw_mrl3_toolpanel
         options = {"targetCollection": mhw_mrl3_toolpanel.exportMrl3Collection}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:

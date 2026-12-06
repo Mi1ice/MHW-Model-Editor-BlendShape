@@ -4,7 +4,7 @@ from bpy.types import Operator, OperatorFileListElement, Panel
 from bpy_extras.io_utils import ImportHelper, ExportHelper
 from bpy.props import StringProperty, BoolProperty, CollectionProperty, PointerProperty, EnumProperty, FloatProperty
 from .....common.i18n.i18n import i18n
-from ...config import __addon_name__, editorVersion
+from ...config import __addon_name__, editorBanner, editorWebsite
 from ..common.blender_functions import setModDirectoryFromFilePath
 from ..common.message_functions import textColors, raiseWarning
 from .blender_ccl import importMHWCCLFile, exportMHWCCLFile
@@ -76,11 +76,10 @@ class ImportMHWCCL(Operator, ImportHelper):
         mhw_ccl_toolpanel = scene.mhw_ccl_toolpanel
         options = {"targetArmature": mhw_ccl_toolpanel.importCTCArmature}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         # print(f"\n{textColors.BOLD}MHW Model Editor{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:
@@ -192,10 +191,9 @@ class ExportMHWCCL(Operator, ExportHelper):
         mhw_ccl_toolpanel = scene.mhw_ccl_toolpanel
         options = {"targetCollection": mhw_ccl_toolpanel.exportCTCCollection}
 
-        version = str(editorVersion[0]) + "." + str(editorVersion[1])
-        print(f"\n{textColors.BOLD}MHW Model Editor V{version}{textColors.ENDC}")
+        print(f"\n{textColors.BOLD}{editorBanner}{textColors.ENDC}")
         print(f"{i18n('Blender Version')} {bpy.app.version[0]}.{bpy.app.version[1]}.{bpy.app.version[2]}")
-        print("https://github.com/chikichikibangbang/MHW_Model_Editor")
+        print(editorWebsite)
 
         if bpy.context.preferences.addons[__addon_name__].preferences.showConsole:
             try:

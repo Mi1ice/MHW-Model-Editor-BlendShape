@@ -1,16 +1,26 @@
 ![MHWModelEditorTitle](https://github.com/user-attachments/assets/825df30a-81e9-4943-83f1-e4e2c7185bfd)
 
+# MHW Model Editor - BlendShape
+
+**0.12.1 · BlendShape fork** maintained by **Mi1ice**, based on **MHW Model Editor V0.12** by **诸葛不太亮 (chikichikibangbang) and NSACloud**. This fork adds per-object shape key selection and joint export of a MOD3 with its matching MHWI BlendShape V4 file. [Fork repository](https://github.com/Mi1ice/MHW-Model-Editor-BlendShape) · [Original project](https://github.com/chikichikibangbang/MHW_Model_Editor) · [Upstream wiki](https://github.com/chikichikibangbang/MHW_Model_Editor/wiki) · [GPL-3.0-or-later](LICENSE.GPL)
+
+在 Blender 5.1.2 的偏好设置中选择 **Install from Disk**，安装本次提供的修改版 ZIP。选择性导出与 V4 联合导出的问题请通过取得体验包的渠道反馈给 **Mi1ice**。For BlendShape issues, contact Mi1ice through the channel that supplied the test ZIP.
+
 ## 装备形态键联合导出
 
-此 fork 于 2026-11-30 为 MOD3 导出窗口增加 **同时导出装备形态键 / Export Equipment Shape Keys**。勾选后，每个带相对形态键的 LOD 0 子网格各生成一份 `.mhwishape`，供 MHWI Blend Shape 装备运行时使用。作者可继续在原对象上修改、拆 UV 或调整子网格顺序，每次导出都会按本次 MOD3 的最终顶点重新匹配。
+此 fork 于 2026-11-30 为 MOD3 导出窗口增加 **同时导出装备形态键 / Export Equipment Shape Keys**。勾选后，每个 MOD3 生成一份同基名 V4 `.mhwishape`，供 MHWI Blend Shape 装备运行时使用。作者可继续在原对象上修改、拆 UV 或调整子网格顺序，每次导出都会按本次 MOD3 的最终顶点重新匹配。
 
 1. 选中一个网格对象，在 **网格数据属性（绿色三角）→ 装备形态键导出选择 / Equipment Shape Keys for Export** 中查看对象名和已选数量。点击键名前的复选框可逐键切换，也可全选或取消全选。各对象分别设置。默认全选，Basis 始终只作基准。手动选择按键名随工程保存，新增或改名后请核对勾选状态。“全选”恢复自动包含所有键。
-2. 在 **File → Export → MHW MOD3** 中选择装备集合，勾选 **同时导出装备形态键**。每个选中的键须直接相对 Basis。导出器采样单键满权重位移，按原顺序为各有选中键的 LOD 0 子网格生成 V3。某个网格全不选时仍导出 MOD3 几何，并在联合导出成功后清理同一目录中本集合为该网格生成的旧 V3。打包时使用本次导出目录中的 MOD3 和配套文件。
-3. 首次联合导出后保存 Blender 工程，以便下次打开时沿用集合的文件前缀。请保留工作目录里生成的配套文件名。重导出会更新本集合的配套文件，并清理已移除子网格或最后一个键对应的旧文件。关闭「同时导出装备形态键」可单独导出 MOD3。
+2. 在 **File → Export → MHW MOD3** 中选择装备集合，勾选 **同时导出装备形态键**。每个选中的键须直接相对 Basis。导出器采样单键满权重位移，按 LOD 0 子网格分块并保留键顺序。打包同次导出的 MOD3 与同基名 V4，例如 `f_helm004_0000.mod3` 与 `f_helm004_0000.mhwishape`。清空一个网格后省略该块，全部取消会生成零块 V4，复制安装时仍应替换这份文件。
+3. 首次联合导出后保存工程以保留集合身份。遇到同名旧文件或其他集合的输出时请另选空目录。迁移旧开发作品时，从原 Blender 工程重新导出，手动移除安装目录中的独立 V3，再运行正式校验器。关闭联合导出可单独写 MOD3。
 
 联合导出在临时副本上以 Basis 和蒙皮前顶点采样，保留作者滑块。带键目标支持 UV 缝拆点、锐边拆点、三角化，以及经顶点身份检查的 Lattice、Simple Deform 和 Smooth。镜像、细分等其他启用的修改器会报告对象与修改器名称。运行时按位移线性叠加，非线性修改器的中间权重效果可能与 Blender 的逐帧求值不同。
 
 后台回归可用 `blender -b --factory-startup --python-exit-code 1 -P tests/joint_export.py`。末尾加 `-- <check_equipment_shapes.exe>` 可核对模型配对，并使用同一离线构建目录中的 `equipment_shape_file.exe` 对照 Blender 参考逐点检查 float32 位移。
+
+## 上游项目资料 · Original MHW Model Editor
+
+以下为原项目的下载、版本历史、社区与贡献者资料。The download and installation notes below refer to the original add-on.
 
 **[Download MHW Model Editor](https://github.com/chikichikibangbang/MHW_Model_Editor/archive/refs/heads/main.zip)**
 
