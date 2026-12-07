@@ -2,13 +2,17 @@
 
 这是一个用于制作《怪物猎人：世界 / 冰原》装备模型的 Blender 插件。你可以在同一个工程里编辑装备、为各个网格选择形态键，然后一次导出模型和形态键文件。游戏内的形变由配套的 [MHWI-BlendShape 运行时](https://github.com/Mi1ice/MHWI-BlendShape) 加载。
 
-本项目基于诸葛不太亮（chikichikibangbang）和 NSACloud 的 MHW Model Editor v0.12，保留了 MOD3 模型、MRL3 材质、CTC 物理链和 CCL 碰撞体的导入导出功能。常规模型编辑可参考[上游使用指南](https://github.com/chikichikibangbang/MHW_Model_Editor/wiki)。
+本项目基于诸葛不太亮（chikichikibangbang）和 NSACloud 的 MHW Model Editor v0.12，保留了 MOD3 模型、MRL3 材质、CTC 物理链和 CCL 碰撞体的导入导出功能。常规模型编辑可参考[上游使用指南](https://github.com/chikichikibangbang/MHW_Model_Editor/wiki)。形态键的选择方式则参考了谛听（Dimcirui）的[RE-Mesh-Editor-BlendShape](https://github.com/Dimcirui/RE-Mesh-Editor-BlendShape)。
 
 **AI 辅助声明**　本 fork 由 Mi1ice 维护。OpenAI 的 AI 编程助手 Codex 参与了本 fork 的开发和文档编写。
 
+## 与 MHW Model Editor v0.12 的差异
+
+本 fork 在 MOD3 导出器中新增了「同时导出装备形态键」选项，可将 LOD 0 子网格的形态键写入与模型同名的 `.mhwishape` 文件，供配套运行时在游戏中调节权重。
+
 ## 安装
 
-使用 Blender 5.1.2 和本分支的 **0.12.1** 插件 ZIP。打开 **编辑 → 偏好设置 → 插件**，在右上角菜单选择 **从磁盘安装（Install from Disk）**，选中 ZIP。安装后，确认插件列表中的 **MHW Model Editor - BlendShape** 已启用。
+使用 Blender 5.1.2 和本分支的 **0.12.2** 插件 ZIP。打开 **编辑 → 偏好设置 → 插件**，在右上角菜单选择 **从磁盘安装（Install from Disk）**，选中 ZIP。安装后，确认插件列表中的 **MHW Model Editor - BlendShape** 已启用。
 
 ## 第一次导出带形态键的装备
 

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "MHW_Mod3_Editor"
-version = "0.12.1"
+version = "0.12.2"
 name = "MHW Model Editor - BlendShape"
 tagline = "Import, edit and export MHW models with MHWI BlendShape support"
 maintainer = "Mi1ice"

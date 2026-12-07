@@ -19,7 +19,7 @@ bl_info = {
     "name": "MHW Model Editor - BlendShape",
     "author": "诸葛不太亮, NSACloud",
     "blender": (2, 93, 0),
-    "version": (0, 12, 1),
+    "version": (0, 12, 2),
     "description": "Import, edit and export MHW models with MHWI BlendShape support",
     "warning": "",
     "wiki_url": "https://github.com/Mi1ice/MHW-Model-Editor-BlendShape#readme",
