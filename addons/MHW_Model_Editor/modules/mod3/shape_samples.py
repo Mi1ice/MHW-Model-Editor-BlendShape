@@ -2,8 +2,6 @@
 import bpy
 import numpy as np
 
-from .shape_selection import export_key_names
-
 
 class ShapeExportError(ValueError):
     pass
@@ -68,6 +66,8 @@ class ExportScene:
         self.meshes = []
         self.armature = None
         self.records = {}
+        self.channel_count = 0
+        self.baked_count = 0
         return self
 
     def __exit__(self, *exc):
@@ -98,8 +98,6 @@ class ExportScene:
         return source
 
     def clone(self, obj, dg, lod0):
-        # Sample only the copy. In particular, a driver or a nonzero preview
-        # slider on the author's Key datablock must never enter the MOD3 Basis.
         ancestor = obj
         while ancestor.parent:
             if ancestor.parent_type == 'BONE':
@@ -111,23 +109,38 @@ class ExportScene:
         source.hide_viewport = False
         source.hide_set(False)
         keys = source.data.shape_keys
-        names = export_key_names(obj) if lod0 else []
-        exported = [keys.key_blocks[name] for name in names]
+        exported = []
         if keys:
             if keys == obj.data.shape_keys:
                 raise ShapeExportError("Could not isolate shape key data")
             if not keys.use_relative:
                 raise ShapeExportError("Absolute shape keys are unsupported")
+            # Freeze driven/animated states at this frame before sampling individual channels.
+            dg.update()
+            states = {key.name: (key.mute, getattr(key, "lock_shape", False), key.value)
+                      for key in keys.evaluated_get(dg).key_blocks}
             keys.animation_data_clear()
             source.show_only_shape_key = False
-            for key in list(keys.key_blocks)[1:]:
+            for key in keys.key_blocks:
+                if key == keys.reference_key:
+                    continue
+                muted, locked, value = states[key.name]
+                key.mute = muted
+                if muted:
+                    continue
+                if locked:
+                    key.value = value
+                    if value != 0:
+                        self.baked_count += 1
+                    continue
                 key.slider_min = min(key.slider_min, 0)
                 key.slider_max = max(key.slider_max, 1)
-                key.mute = False
                 key.value = 0
-            for key in exported:
-                if key.relative_key != keys.reference_key:
-                    raise ShapeExportError(f"{key.name} is not relative to Basis")
+                if lod0 and not key.name.startswith("DUMMY_"):
+                    if key.relative_key != keys.reference_key:
+                        raise ShapeExportError(f"{key.name} is not relative to Basis")
+                    exported.append(key)
+            self.channel_count += len(exported)
         for modifier in list(source.modifiers):
             if modifier.type == 'ARMATURE':
                 source.modifiers.remove(modifier)  # export before skeletal animation

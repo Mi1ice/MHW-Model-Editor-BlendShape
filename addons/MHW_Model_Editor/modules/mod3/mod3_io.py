@@ -522,7 +522,7 @@ class ExportMHWMod3(Operator, ExportHelper):
 
         col.prop(self, "exportShapeKeys")
         if self.exportShapeKeys:
-            col.label(text="Choose keys in Mesh Data Properties", icon='INFO')
+            col.label(text="Shape Keys: skip muted, bake locked", icon='INFO')
 
         row = col.row(align=True)
         row.scale_y = 1.1

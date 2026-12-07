@@ -993,8 +993,7 @@ dictionary = {
         ("*", "Only Visible Meshes"): "仅可见网格", 
         ("*", "Only export visible meshes"): "仅导出可见的网格", 
         ("*", "Export Equipment Shape Keys"): "同时导出装备形态键",
-        ("*", "Equipment Shape Keys for Export"): "装备形态键导出选择",
-        ("*", "Choose keys in Mesh Data Properties"): "在网格数据属性中选择要导出的键",
+        ("*", "Shape Keys: skip muted, bake locked"): "形态键：跳过静音键，烘焙锁定键",
         ("*", "Auto Solve Repeated UVs"): "自动处理重叠UV", 
         ("*", "Splits connected UV islands if present. The mesh format does not allow for multiple uvs assigned to a vertex."
               "\nNOTE: This will modify the exported mesh. If auto smooth is disabled on the mesh, the normals may change"): "分离相连的UV孤岛."

@@ -346,19 +346,28 @@ def check_selection(root):
             for vertex in key.data:
                 vertex.co.x += distance * (index + 1)
             key.value = .3
+        preview = obj.shape_key_add(name='DUMMY_preview', from_mix=False)
+        preview.data[0].co.x += 5
+        preview.value = 1
+        baked = obj.shape_key_add(name='DUMMY_fit' if index == 0 else 'fit', from_mix=False)
+        for vertex in baked.data:
+            vertex.co.x += .5
+        baked.lock_shape = True
+        baked.driver_add('value').driver.expression = '0.25'
+        muted = obj.shape_key_add(name='muted fit', from_mix=False)
+        muted.data[0].co.x += 7
+        muted.value = 1
+        muted.lock_shape = muted.mute = True
         objects.append(obj)
-
-    def choose(obj, action, key_name=''):
-        bpy.context.view_layer.objects.active = obj
-        return bpy.ops.mhw_mod3.choose_export_keys(action=action, key_name=key_name)
 
     def source_state(obj):
         keys = obj.data.shape_keys
         return (tuple(tuple(v.co) for v in obj.data.vertices),
                 tuple(tuple(p.vertices) for p in obj.data.polygons), keys.reference_key.name,
-                tuple((k.name, k.value, k.relative_key.name, tuple(tuple(v.co) for v in k.data))
+                tuple((k.name, k.value, k.mute, k.lock_shape, k.relative_key.name, tuple(tuple(v.co) for v in k.data))
                       for k in keys.key_blocks))
 
+    bpy.context.view_layer.update()
     sources = [source_state(obj) for obj in objects]
     directory = root / 'pl/f_equip/pl008_0000/body/mod'
     directory.mkdir(parents=True)
@@ -369,10 +378,8 @@ def check_selection(root):
     assert shape == model.with_suffix('.mhwishape') and set(blocks(shape)) == {0,1}
     original = file_hashes(directory)
     a, b = objects
-    assert choose(a, 'TOGGLE', '基准') == {'CANCELLED'}
-    assert choose(a, 'TOGGLE', '辅助') == {'FINISHED'}
-    assert choose(b, 'NONE') == {'FINISHED'}
-    assert choose(b, 'TOGGLE', '辅助') == {'FINISHED'}
+    a.data.shape_keys.key_blocks['辅助'].mute = True
+    b.data.shape_keys.key_blocks['张口'].mute = True
 
     # Persist the choices, then exercise the real export operator on the reopened project.
     names = [obj.name for obj in objects]
@@ -382,11 +389,21 @@ def check_selection(root):
     a, b = [bpy.data.objects[name] for name in names]
     assert run(model) == {'FINISHED'}
     assert file_hashes(directory)[model.name] == original[model.name]
+    raw = model.read_bytes()
+    table, vb = struct.unpack_from('<2Q', raw, 72)
     for ordinal, name, dx in zip((0,1), ('张口', '辅助'), (12.5, 50)):
         rows = blocks(shape)[ordinal]
+        record = table + 80 * int(rows[0].split()[2])
+        sub, offset, _, _, _, before = struct.unpack_from('<6I', raw, record + 16)
+        stride = raw[record + 14]
+        x = np.ndarray((3,), '<f4', raw, vb + offset + stride * (sub + before), (stride,))
+        np.testing.assert_allclose(np.sort(x), [12.5, 12.5, 112.5], rtol=0, atol=1e-5)
         assert rows[0].split()[-1] == '1' and rows[1] == f'"{name}" indexed'
-        assert rows[2:] == [f'{i} {dx:g} 0 0' for i in range(3)] + ['end']
-        verify_offsets(root, shape, ordinal, [(dx, 0, 0)] * 3)
+        assert rows[-1] == 'end'
+        offsets = np.array([row.split() for row in rows[2:-1]], dtype=np.float32)
+        np.testing.assert_array_equal(offsets[:, 0], [0, 1, 2])
+        np.testing.assert_allclose(offsets[:, 1:], [(dx, 0, 0)] * 3, rtol=0, atol=1e-5)
+        verify_offsets(root, shape, ordinal, offsets[:, 1:])
     if checker:
         subprocess.run([str(checker), str(root), *map(str, shapes)], check=True)
 
@@ -400,7 +417,8 @@ def check_selection(root):
         raise AssertionError("invalid selected key was accepted")
     a.data.shape_keys.key_blocks['张口'].relative_key = a.data.shape_keys.reference_key
     assert file_hashes(directory) == previous
-    assert choose(a, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
+    a.data.shape_keys.key_blocks['张口'].mute = True
+    assert run(model) == {'FINISHED'}
     assert set(blocks(shape)) == {1} and blocks(shape)[1][1] == '"辅助" indexed'
     assert file_hashes(directory)[model.name] == original[model.name]
 
@@ -411,18 +429,20 @@ def check_selection(root):
 
     if checker:
         assert [cold_status(i) for i in (0,1)] == ['unconfigured','loaded']
-    assert choose(b, 'NONE') == {'FINISHED'} and run(model) == {'FINISHED'}
+    b.data.shape_keys.key_blocks['辅助'].mute = True
+    assert run(model) == {'FINISHED'}
     assert not blocks(shape) and file_hashes(directory)[model.name] == original[model.name]
     if checker:
         assert [cold_status(i) for i in (0,1)] == ['unconfigured','unconfigured']
     for obj in (a, b):
-        assert choose(obj, 'ALL') == {'FINISHED'}
+        for name in ('张口', '辅助'):
+            obj.data.shape_keys.key_blocks[name].mute = False
     assert run(model) == {'FINISHED'} and file_hashes(directory) == original
     if checker:
         assert [cold_status(i) for i in (0,1)] == ['loaded','loaded']
     assert [source_state(a), source_state(b)] == sources
-    print('PASS: per-object choices, subset V4 names and float32 deltas, Basis, saved choices, '
-          'zero-selection cleanup, rejected invalid selection, byte-identical MOD3 and all-selected outputs')
+    print('PASS: native mute/lock, driven bake, DUMMY_ precedence, baked MOD3 basis, '
+          'V4 deltas, saved states, zero-channel cleanup and source preservation')
 
 
 def check_collection_ownership(root):
